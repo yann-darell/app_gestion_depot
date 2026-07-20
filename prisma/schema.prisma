@@ -1,0 +1,155 @@
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// 📦 Produits
+model Product {
+  id              String           @id @default(uuid())
+  name            String           @unique
+  category        String           // Bière, Jus, Soda, Eau, etc.
+  priceGros       Float            // Prix du casier
+  priceDetail     Float            // Prix de la bouteille
+  bottlesPerCrate Int              @default(12) // Format (12 ou 24 bouteilles)
+  stockGros       Float            @default(0)  // Stock en casiers (décimal)
+  stockDetail     Int              @default(0)  // Stock bouteilles détail
+  invoiceItems    InvoiceItem[]
+  barTabItems     BarTabItem[]
+  transfers       StockTransfer[]
+  deliveryItems   DeliveryItem[]
+  auditItems      InventoryAuditItem[]
+}
+
+// 💵 Session de Caisse Journalière
+model DailySession {
+  id         String          @id @default(uuid())
+  date       DateTime        @default(now())
+  cashStart  Float           // Caisse matin
+  cashEnd    Float?          // Caisse soir
+  status     String          @default("OPEN") // OPEN, CLOSED
+  createdAt  DateTime        @default(now())
+  closedAt   DateTime?
+  invoices   Invoice[]
+  barTabs    BarTab[]
+  transfers  StockTransfer[]
+  deliveries Delivery[]
+  payments   Payment[]
+}
+
+// 📄 Factures de Gros (Clients)
+model Invoice {
+  id               String         @id @default(uuid())
+  customerName     String?
+  date             DateTime       @default(now())
+  totalAmount      Float
+  paymentStatus    String         @default("PAID") // PAID, UNPAID, PARTIAL
+  amountPaid       Float          @default(0)      // Montant déjà payé
+  remainingBalance Float          @default(0)      // Reste à payer
+  sessionId        String
+  session          DailySession   @relation(fields: [sessionId], references: [id])
+  items            InvoiceItem[]
+  payments         Payment[]
+}
+
+model InvoiceItem {
+  id        String   @id @default(uuid())
+  invoiceId String
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  quantity  Float    // Nombre de casiers (peut être décimal, ex: 0.5, 1.5)
+  unitPrice Float    // Prix appliqué (gros)
+}
+
+// 💵 Historique des Paiements (Dettes / Avances)
+model Payment {
+  id          String       @id @default(uuid())
+  invoiceId   String
+  invoice     Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  amount      Float
+  date        DateTime     @default(now())
+  sessionId   String
+  session     DailySession @relation(fields: [sessionId], references: [id])
+}
+
+// 🍻 Bar / Notes de Table (Détail)
+model BarTab {
+  id          String       @id @default(uuid())
+  tableName   String       // Nom ou numéro de la table / client assis
+  status      String       @default("OPEN") // OPEN, PAID
+  totalAmount Float        @default(0)
+  createdAt   DateTime     @default(now())
+  closedAt    DateTime?
+  sessionId   String
+  session     DailySession @relation(fields: [sessionId], references: [id])
+  items       BarTabItem[]
+}
+
+model BarTabItem {
+  id        String   @id @default(uuid())
+  barTabId  String
+  barTab    BarTab   @relation(fields: [barTabId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  quantity  Int
+  unitPrice Float    // Prix appliqué (détail)
+}
+
+// 📦 Déclassements (Transfert Gros -> Détail)
+model StockTransfer {
+  id              String       @id @default(uuid())
+  productId       String
+  product         Product      @relation(fields: [productId], references: [id])
+  quantityCrates  Float        // Nombre de casiers prélevés du gros (ex: 1)
+  quantityBottles Int          // Nombre de bouteilles ajoutées au détail (ex: 24)
+  date            DateTime     @default(now())
+  sessionId       String
+  session         DailySession @relation(fields: [sessionId], references: [id])
+}
+
+// 🚚 Livraisons Fournisseurs (Entrées)
+model Delivery {
+  id            String         @id @default(uuid())
+  invoiceNumber String?
+  date          DateTime       @default(now())
+  totalAmount   Float
+  sessionId     String
+  session       DailySession   @relation(fields: [sessionId], references: [id])
+  items         DeliveryItem[]
+}
+
+model DeliveryItem {
+  id             String   @id @default(uuid())
+  deliveryId     String
+  delivery       Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product  @relation(fields: [productId], references: [id])
+  quantityCrates Float    // Nombre de casiers reçus
+  unitPriceCrate Float    // Prix unitaire du casier d'achat
+}
+
+// 📊 Inventaires de Période (Faire les Comptes)
+model InventoryAudit {
+  id         String                 @id @default(uuid())
+  startDate  DateTime
+  endDate    DateTime
+  createdAt  DateTime               @default(now())
+  items      InventoryAuditItem[]
+}
+
+model InventoryAuditItem {
+  id             String         @id @default(uuid())
+  auditId        String
+  audit          InventoryAudit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product        @relation(fields: [productId], references: [id])
+  stockInitial   Float          // Stock physique de départ
+  entrees        Float          // Reçu pendant la période (Livraisons)
+  transfersOut   Float          // Transféré au détail (pour le gros)
+  stockPhysique  Float          // Stock compté à la fin
+  venduTheorique Float          // Calculé : (Initial + Entrées - Transfers - Physique)
+}
